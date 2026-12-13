@@ -53,3 +53,16 @@ rsconnect/
 src/*.o
 src/*.so
 src/*.dll
+
+# data
+data/
+*.csv
+*.rds
+
+# notebooks
+*.nb.html
+*.html
+
+# images
+*.jpeg
+*.png
