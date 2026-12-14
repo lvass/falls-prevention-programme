@@ -1,0 +1,114 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+### Load packages and paths
+```{r}
+library(tidyverse)
+library(janitor)
+library(naniar)
+library(here)
+library(ggpyramid)
+library(viridis)
+library(sf)
+```
+
+```{r}
+
+outcomes <- read_csv(here("data/participants_outcomes.csv")) %>%
+  clean_names()
+outcomes
+attendance <- read_csv(here("data/attendance.csv")) %>%
+  clean_names()
+attendance
+```
+
+```{r, fig.width = 5, fig.height = 4.5}
+participants <- read_csv(here("data/participants.csv")) %>%
+  clean_names()
+
+naniar::vis_miss(participants)
+
+participants %>%
+  count(participant_id) %>%
+  filter(n>1)
+
+participants %>%
+  ggplot() +
+  geom_histogram(aes(x = age))
+
+median(participants$age)
+quantile(participants$age, 0.25)
+quantile(participants$age, 0.75)
+
+participants_split <- split(participants, participants$sex)
+median(participants_split$Female$age)
+quantile(participants_split$Female$age, 0.25)
+quantile(participants_split$Female$age, 0.75)
+
+median(participants_split$Male$age)
+quantile(participants_split$Male$age, 0.25)
+quantile(participants_split$Male$age, 0.75)
+
+nrow(participants_split$Female) / nrow(participants) *100
+
+age_sex_binned <- participants %>%
+  mutate(age_bin = round(age/5)*5) %>%
+  count(age_bin, sex) 
+
+age_sex_pyramid <- age_sex_binned %>%
+  ggplot(aes(x = n, y = age_bin, fill = sex)) +
+  geom_pyramid() +
+  coord_pyramid(age_axis = "left") +
+  scale_fill_manual(
+    values = c("Female" = "salmon",
+               "Male" = "steelblue")
+  ) +
+  scale_y_continuous(breaks = c(0, 50, 100, 150, 200)) +
+  labs(
+    x = "Participant count",
+    y = "Age",
+    fill = "Sex"
+  ) +
+  theme_minimal() +
+  theme(legend.position = 'bottom')
+
+age_sex_pyramid
+
+ggsave(here('plots/age_sex_pyramid.jpeg'), age_sex_pyramid, width = 6, height = 4.5)
+
+
+```
+
+- 2000 participants
+- Median age: 75 (IQR 71-80)
+- Age-distrubution is similar for males and females, but more females enrolled 62%
+
+```{r}
+participants
+```
+
+```{r}
+ons_pop <- read_csv(here('data/ons_pop_estimates.csv')) %>%
+           clean_names() %>%
+  filter(!(age %in% c('Age 65 to 74', 'Age 75 to 84', 'Age 85 and over', 'Age 65 and over'))) %>%
+  summarise(across(where(is.numeric), sum, na.rm = TRUE)) %>%
+  mutate(year = 2025) %>%
+  pivot_longer(cols = -year,
+               names_to = 'local_authority',
+               values_to = 'over_60_pop') %>%
+  select(-year) %>%
+  mutate(local_authority = gsub('_', ' ', local_authority))
+
+rate_per_area <- participants %>%
+  count(local_authority) %>%
+  mutate(local_authority = tolower(local_authority)) %>%
+  left_join(ons_pop, by = 'local_authority') %>%
+  mutate(rate_per_1000 = n/over_60_pop * 1000)
+  
+rate_per_area %>%
+  arrange(rate_per_1000)
+```
+
+- population-adjusted programme participation rate - highest in wrexham (5.3/1000) and lowest in cardiff (2.7/1000)
