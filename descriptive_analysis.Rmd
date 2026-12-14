@@ -1,21 +1,39 @@
 ---
 title: "R Notebook"
-output: html_notebook
+output:
+  html_document:
+    df_print: paged
 ---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  error = FALSE,
+  fig.align = "center",
+  fig.width = 9,
+  fig.height = 6,
+  out.width = "100%"
+)
+```
+
 ### Load packages and paths
-```{r}
+```{r, results='hide'}
 library(tidyverse)
 library(janitor)
 library(naniar)
 library(here)
 library(ggpyramid)
-library(viridis)
-library(sf)
+library(ggExtra)
+library(patchwork)
 ```
 
+### Read in data
 ```{r}
-
+participants <- read_csv(here("data/participants.csv")) %>%
+  clean_names() 
+participants
 outcomes <- read_csv(here("data/participants_outcomes.csv")) %>%
   clean_names()
 outcomes
@@ -23,35 +41,60 @@ attendance <- read_csv(here("data/attendance.csv")) %>%
   clean_names()
 attendance
 ```
-
-```{r, fig.width = 5, fig.height = 4.5}
-participants <- read_csv(here("data/participants.csv")) %>%
-  clean_names()
-
+### Investigate missingness
+```{r}
 naniar::vis_miss(participants)
+naniar::vis_miss(outcomes)
+naniar::vis_miss(attendance)
 
-participants %>%
+
+```
+- 12% do not have follow-up data 
+
+## Participant data
+```{r}
+# check for duplicate ID
+dup_check <- participants %>%
   count(participant_id) %>%
   filter(n>1)
 
-participants %>%
-  ggplot() +
-  geom_histogram(aes(x = age))
+n_participants <- length(unique(participants$participant_id))
 
-median(participants$age)
-quantile(participants$age, 0.25)
-quantile(participants$age, 0.75)
+sprintf('%d duplciate IDs', nrow(dup_check))
+sprintf('%d participants', n_participants)
 
+sprintf('Programme start dates between: %s - %s',
+        min(participants$programme_start_date),
+        max(participants$programme_start_date))
+
+# check participants appear in every dataset
+participant_ids_all <- unique(participants$participant_id)
+
+sprintf('Do all participant IDs appear in attendance data: %s',
+        sum(participant_ids_all %in% c(attendance$participant_id)) == length(participant_ids_all))
+sprintf('Do all participant IDs appear in outcomes data: %s',
+        sum(participant_ids_all %in% c(outcomes$participant_id)) == length(participant_ids_all))
+
+```
+
+### Age and sex
+```{r, fig.width = 5, fig.height = 4.5}
 participants_split <- split(participants, participants$sex)
-median(participants_split$Female$age)
-quantile(participants_split$Female$age, 0.25)
-quantile(participants_split$Female$age, 0.75)
 
-median(participants_split$Male$age)
-quantile(participants_split$Male$age, 0.25)
-quantile(participants_split$Male$age, 0.75)
+sprintf('Median age: %d', median(participants$age))
+sprintf('IQR age: %d - %d', quantile(participants$age, 0.25), quantile(participants$age, 0.75))
 
-nrow(participants_split$Female) / nrow(participants) *100
+sprintf('Median age females: %d', median(participants_split$Female$age))
+sprintf('IQR age females: %d - %d', quantile(participants_split$Female$age, 0.25), quantile(participants_split$Female$age, 0.75))
+
+sprintf('Median age males: %d', median(participants_split$Male$age))
+sprintf('IQR age males: %d - %d', quantile(participants_split$Male$age, 0.25), quantile(participants_split$Male$age, 0.75))
+
+sprintf('Percentage female: %.1f%%', round(nrow(participants_split$Female) / nrow(participants) *100, 1))
+
+# add age binning 
+participants <- participants %>%
+  mutate(age_bin = round(age/5)*5) 
 
 age_sex_binned <- participants %>%
   mutate(age_bin = round(age/5)*5) %>%
@@ -69,7 +112,8 @@ age_sex_pyramid <- age_sex_binned %>%
   labs(
     x = "Participant count",
     y = "Age",
-    fill = "Sex"
+    fill = "Sex",
+    title = "Age-sex pyramid of participants, 2025"
   ) +
   theme_minimal() +
   theme(legend.position = 'bottom')
@@ -77,18 +121,11 @@ age_sex_pyramid <- age_sex_binned %>%
 age_sex_pyramid
 
 ggsave(here('plots/age_sex_pyramid.jpeg'), age_sex_pyramid, width = 6, height = 4.5)
-
-
 ```
-
-- 2000 participants
-- Median age: 75 (IQR 71-80)
-- Age-distrubution is similar for males and females, but more females enrolled 62%
-
-```{r}
-participants
-```
-
+### Geographic coverage
+- Downloaded open-source ONS population estimates for >60 years in Welsh local authorities (summed every age group >60 for each LA)
+- Used these to calculate a population-adjusted programme participation rate for each LA
+- Source: Office for National Statistics (ONS). Estimates of the population for England and Wales: mid-year population estimates by local authority, age and sex. https://www.ons.gov.uk/peoplepopulationandcommunity/populationandmigration/populationestimates/datasets/estimatesofthepopulationforenglandandwales.com 
 ```{r}
 ons_pop <- read_csv(here('data/ons_pop_estimates.csv')) %>%
            clean_names() %>%
@@ -107,8 +144,552 @@ rate_per_area <- participants %>%
   left_join(ons_pop, by = 'local_authority') %>%
   mutate(rate_per_1000 = n/over_60_pop * 1000)
   
-rate_per_area %>%
+ordered_rate <- rate_per_area %>%
   arrange(rate_per_1000)
+
+sprintf('Mean population-adjusted programme participation rate: %.1f per 1000 over-60s',
+        round(mean(rate_per_area$rate_per_1000)))
+sprintf('Highest population-adjusted programme participation rate was in %s, rate: %.1f per 1000 over-60s',
+        str_to_sentence(ordered_rate$local_authority[nrow(ordered_rate)]),
+        round(ordered_rate$rate_per_1000[nrow(ordered_rate)], 2))
+
+sprintf('Lowest population-adjusted programme participation rate was in %s, rate: %.1f per 1000 over-60s',
+        str_to_sentence(ordered_rate$local_authority[1]),
+        round(ordered_rate$rate_per_1000[1], 2))
 ```
 
-- population-adjusted programme participation rate - highest in wrexham (5.3/1000) and lowest in cardiff (2.7/1000)
+### Deprivation, living alone, and referral
+- Assume this is the Welsh index of Multiple deprivation lower rank = more deprived
+- Referral source - 6% missing
+```{r}
+participants %>%
+  count(deprivation_quintile) %>%
+  mutate(percentage_participants = n/n_participants*100)
+
+participants %>%
+  count(living_alone) %>%
+  mutate(percentage_participants = n/n_participants*100)
+
+participants %>%
+  count(referral_source) %>%
+  mutate(percentage_participants = n/n_participants*100)
+
+```
+## Attendance
+- Assume full sessions attendance = 12 sessions
+```{r, fig.height = 5, fig.width = 7}
+attendance_histo <- attendance %>%
+  count(participant_id) %>%
+  ggplot() +
+  geom_histogram(aes(x = n)) +
+  scale_x_continuous(breaks = seq(0, 12, 2)) +
+  theme_minimal() +
+  labs(title = 'Number of sessions attended by participants, 2025',
+       x = 'Number of sessions attended',
+       y = 'Count')
+
+attendance_histo
+ggsave(here('plots/attendance_histogram.jpeg'), attendance_histo, width = 7, height = 5)
+
+programme_completeness <- attendance %>%
+  count(participant_id) %>%
+  mutate(complete = ifelse(n < 12, 0, 1)) %>%
+  rename(n_sessions = n)
+
+sprintf("%.1f%% of participants completed the full 12-session program", mean(programme_completeness$complete) * 100)
+
+# look at date of those who didn't complete - is it due to running over the year end?
+completion_by_start_month <- participants %>%
+  left_join(programme_completeness, by = 'participant_id') %>%
+  mutate(month_start = floor_date(programme_start_date, 'month')) %>%
+  group_by(month_start) %>%
+  summarise(percentage_complete = mean(complete) *100) %>%
+  ggplot()+
+  geom_bar(aes(x = month_start, y = percentage_complete), stat = 'identity') +
+  labs(title = 'Does program completion differ by start month?',
+       x = 'Programme start month',
+       y = 'Percentage of participants completing program') +
+  theme_minimal()
+
+completion_by_start_month
+ggsave(here('plots/completion_by_start_month.jpeg'), completion_by_start_month, width = 7, height = 5)
+```
+
+## Outcomes
+- Looked at how many participants compelted follow-up - are those who didn't do follow up the same so didn't complete all 12 sessions?
+- Are those who didn't follow-up older (or likely to have died during intervention?)?
+- Follow-up appears to be consistent across age groups and deprivation, only differing slightly by geographic region. Mean = 88% follow-up.
+```{r}
+outcomes %>%
+  filter(followup_completed == 'No') %>%
+  count(followup_confidence_score)
+
+outcomes <- outcomes %>%
+  mutate(followup_complete_binary = ifelse(followup_completed == 'Yes', 1, 0))
+
+sprintf("%.1f%% of participants completed the follow-up assessment", mean(outcomes$followup_complete_binary) * 100)
+
+# where they the same participants who didn't do all 12 sessions?
+outcomes %>%
+  left_join(programme_completeness, by = 'participant_id') %>%
+  group_by(followup_complete_binary) %>%
+  summarise(mean_sessions = mean(n_sessions))
+
+### join all three datasets 
+all_participant_data <- outcomes %>%
+  left_join(programme_completeness, by = 'participant_id') %>%
+  left_join(participants, , by = 'participant_id')
+
+all_participant_data %>%
+  group_by(followup_complete_binary) %>%
+  summarise(mean_age = mean(age))
+
+all_participant_data  %>%
+  group_by(followup_complete_binary) %>%
+  summarise(mean_deprivation = mean(deprivation_quintile))
+
+all_participant_data  %>%
+  group_by(local_authority) %>%
+  summarise(percentage_followed_up = mean(followup_complete_binary),
+            n = n()) %>%
+  arrange(percentage_followed_up)
+
+all_participant_data  %>%
+  ggplot() +
+  geom_boxplot(aes(x = followup_completed,
+                   y = falls_reported_last_6_months))
+```
+
+### Difference in scores before and after programme
+- Only assess those which followed up
+```{r}
+outcomes_followed_up <- all_participant_data %>%
+  filter(followup_complete_binary == 1)
+
+n_followup <- nrow(outcomes_followed_up)
+
+sprintf('%d of participants had a follow-up assessment', n_followup)
+
+sprintf('Median baseline confidence score: %.1f', median(outcomes_followed_up$baseline_confidence_score))
+sprintf('Median follow-up confidence score: %.1f', median(outcomes_followed_up$followup_confidence_score))
+sprintf('Median falls baseline: %.1f', median(outcomes_followed_up$falls_reported_last_6_months))
+sprintf('Median falls follow-up: %.1f', median(outcomes_followed_up$followup_falls_reported_last_6_months))
+
+```
+
+### Correlation between baseline and follow up
+```{r, fig.height = 6, fig.width = 6}
+model <- lm(
+  followup_confidence_score ~ baseline_confidence_score,
+  data = outcomes_followed_up
+)
+
+adj_r2 <- summary(model)$adj.r.squared
+
+p <- ggplot(
+  outcomes_followed_up,
+  aes(x = baseline_confidence_score, y = followup_confidence_score)
+) +
+  xlim(15, 100) +
+  ylim(15, 100) +
+  geom_point(size = 3, alpha = 0.3) +
+  labs(
+    title = "Confidence score",
+    x = "Baseline",
+    y = "Follow-up"
+  ) +
+  theme_minimal()
+
+conf_change_plot <- ggExtra::ggMarginal(
+  p,
+  type = "histogram",
+  margins = "both",
+  fill = "steelblue",
+  colour = "white"
+)
+
+conf_change_plot
+
+ggsave(here('plots/confidence_change_corr.jpeg'), conf_change_plot, width = 6, height = 6)
+
+```
+
+### Falls between baseline and follow-up
+```{r, fig.height = 6, fig.width = 6}
+p <- ggplot(
+  outcomes_followed_up,
+  aes(x = falls_reported_last_6_months, y = followup_falls_reported_last_6_months)
+) +
+ xlim(0, max_scale) +
+ ylim(0,max_scale) +
+  geom_point(size = 3, alpha = 0.3) +
+  labs(
+    title = "Number of falls reported in past 6 months",
+    x = "Baseline",
+    y = "Follow-up"
+  ) +
+  theme_minimal()
+
+cor_result <- cor.test(
+  outcomes_followed_up$falls_reported_last_6_months,
+  outcomes_followed_up$followup_falls_reported_last_6_months,
+  method = "spearman",
+  exact = FALSE
+)
+
+rho <- cor_result$estimate
+
+falls_change_plot <- ggExtra::ggMarginal(
+  p,
+  type = "histogram",
+  margins = "both",
+  fill = "forestgreen",
+  colour = "white"
+)
+
+falls_change_plot
+
+ggsave(here('plots/falls_change_plot.jpeg'), falls_change_plot, width = 6, height = 6)
+```
+
+### Falls versus confidence
+```{r, fig.height = 6, fig.width = 6}
+p <- ggplot(
+  outcomes_followed_up,
+  aes(x = falls_reported_last_6_months, y = baseline_confidence_score)
+) +
+ #xlim(0, max_scale) +
+#ylim(0,max_scale) +
+  geom_point(size = 3, alpha = 0.3) +
+  labs(
+    title = "Baseline falls versus confidence",
+    x = "Baseline falls",
+    y = "Baseline confidence score"
+  ) +
+  theme_minimal() +
+  theme(
+        axis.text.x = element_text(size = 12),
+        axis.text.y = element_text(size = 12))
+
+cor_result <- cor.test(
+  outcomes_followed_up$falls_reported_last_6_months,
+  outcomes_followed_up$baseline_confidence_score,
+  method = "spearman",
+  exact = FALSE
+)
+
+rho <- cor_result$estimate
+rho
+
+p
+
+ggsave(here('plots/falls_versus_confidence_plot.jpeg'), p, width = 6, height = 6)
+```
+
+
+### Confidence versus falls
+```{r, fig.width = 6, fig.height= 6}
+### Look at falls by quartile to find good groupings
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(
+    falls_quartile = ntile(falls_reported_last_6_months, 4),
+    falls_quartile = factor(
+      falls_quartile,
+      levels = 1:4,
+      labels = c("Q1 - Lowest falls", "Q2", "Q3", "Q4 - Highest falls")
+    )
+  )
+
+outcomes_followed_up %>%
+  group_by(falls_quartile) %>%
+  summarise(
+    participants = n(),
+    min_falls = min(falls_reported_last_6_months, na.rm = TRUE),
+    median_falls = median(falls_reported_last_6_months, na.rm = TRUE),
+    max_falls = max(falls_reported_last_6_months, na.rm = TRUE)
+  )
+
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(falls_category_baseline = cut(falls_reported_last_6_months,
+                                  breaks = c(-Inf, 2, 4, 6, 9, Inf),
+                                  labels = c("0-2", "3-4", "5-6", "7-9", "10+"),
+                                  right = TRUE),
+         falls_category_followup = cut(followup_falls_reported_last_6_months,
+                                  breaks = c(-Inf, 2, 4, 6, 9, Inf),
+                                  labels = c("0-2", "3-4", "5-6", "7-9", "10+"),
+                                  right = TRUE))
+
+p1 <- ggplot(outcomes_followed_up, aes(x = falls_category_baseline)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)), fill = "steelblue") +
+  geom_text(stat = "count",
+            aes(
+              y = after_stat(count / sum(count) * 100),
+              label = sprintf("%.1f%%", after_stat(count / sum(count) * 100))
+            ),
+            vjust = -0.5) +
+  labs(title = "Baseline", x = "", y = "Percentage of Participants") +
+  scale_y_continuous(
+    limits = c(0, 60),
+    labels = function(x)
+      paste0(x, "%")
+  ) +
+  theme_minimal()
+
+p2 <- ggplot(outcomes_followed_up, aes(x = falls_category_followup)) +
+  geom_bar(aes(y = after_stat(count / sum(count) * 100)), fill = "steelblue") +
+  geom_text(stat = "count",
+            aes(
+              y = after_stat(count / sum(count) * 100),
+              label = sprintf("%.1f%%", after_stat(count / sum(count) * 100))
+            ),
+            vjust = -0.5) +
+  labs(title = "Follow-up", x = "Number of Falls in Previous 6 Months", y = "Percentage of Participants") +
+  scale_y_continuous(
+    limits = c(0, 60),
+    labels = function(x)
+      paste0(x, "%")
+  ) +
+  theme_minimal()
+
+p3 <- p1 / p2
+p3
+
+ggsave(here('plots/falls_category_baseline_versus_followup.jpeg'), falls_change_plot, width = 6, height = 6)
+```
+### Change in falls
+```{r, fig.width = 5, fig.height= 4}
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(falls_change = followup_falls_reported_last_6_months - falls_reported_last_6_months)
+
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(
+    falls_change_category = case_when(
+      falls_change < 0 ~ "Decrease",
+      falls_change == 0 ~ "No change",
+      falls_change > 0 ~ "Increase",
+      TRUE ~ NA_character_
+    )
+  )
+
+falls_summary <- outcomes_followed_up %>%
+  filter(!is.na(falls_change_category)) %>%
+  count(falls_change_category) %>%
+  mutate(percentage = n / nrow(outcomes_followed_up) * 100)
+
+ggplot(falls_summary, aes(x = falls_change_category, y = percentage)) +
+  geom_col(fill = "steelblue", alpha = 0.8, width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", percentage)), vjust = -0.5) +
+  labs(title = "Percentage of Participants by Change in Falls", x = "Change in Number of Falls", y = "Percentage of Participants") +
+  scale_y_continuous(
+    limits = c(0, 55),
+    labels = function(x)
+      paste0(x, "%")
+  ) +
+  theme_minimal()
+
+ggsave(here('plots/falls_category_baseline_versus_followup.jpeg'), falls_change_plot, width = 6, height = 6)
+```
+
+```{r, fig.width= 6, fig.height=5}
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(confidence_change = followup_confidence_score - baseline_confidence_score)
+
+sprintf('Mean change in confidence score: %.1f', mean(outcomes_followed_up$confidence_change))
+sprintf('Median change in confidence score: %.1f', median(outcomes_followed_up$confidence_change))
+sprintf('IQR: %.1f -  %.1f', quantile(outcomes_followed_up$confidence_change, 0.25), quantile(outcomes_followed_up$confidence_change, 0.75))
+
+# Set category order
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(falls_change_category = factor(
+    falls_change_category,
+    levels = c("Decrease", "No change", "Increase")
+  ))
+
+# Calculate percentages for labels
+falls_percentages <- outcomes_followed_up %>%
+  filter(!is.na(falls_change_category)) %>%
+  count(falls_change_category) %>%
+  mutate(percentage = n / sum(n) * 100,
+         label = sprintf("%.1f%%", percentage))
+
+# Boxplot
+confidence_versus_falls_change_boxplot <- ggplot(
+  outcomes_followed_up,
+  aes(x = falls_change_category, y = confidence_change, fill = falls_change_category)
+) +
+  geom_boxplot(alpha = 0.6, na.rm = TRUE, outlier.shape = NA) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    colour = "black",
+    linewidth = 0.6
+  ) +
+  geom_text(
+    data = falls_percentages,
+    aes(x = falls_change_category, y = Inf, label = label),
+    inherit.aes = FALSE,
+    vjust = 1.5,
+    size = 4
+  ) +
+  scale_fill_manual(values = c(
+    "Decrease" = "forestgreen",
+    "No change" = "orange",
+    "Increase" = "darkred"
+  )) +
+  labs(title = "Change in Confidence by Change in Falls",
+       x = "Change in Number of Falls",
+       y = "Change in Confidence Score",
+       fill = "Falls outcome") +
+  theme_minimal() +
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 11),
+        axis.text.y = element_text(size = 11))
+
+confidence_versus_falls_change_boxplot
+ggsave(here('plots/confidence_versus_falls_change_boxplot.jpeg'), confidence_versus_falls_change_boxplot, width = 5, height = 5)
+
+outcomes_followed_up %>%
+  group_by(falls_change_category) %>%
+  summarise(
+    n = sum(!is.na(confidence_change)),
+    median_change = median(confidence_change, na.rm = TRUE),
+    IQR = IQR(confidence_change, na.rm = TRUE),
+    mean_change = mean(confidence_change, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Non-parametric test to see if there is a difference between the 3 groups
+kruskal.test(
+  confidence_change ~ falls_change_category,
+  data = outcomes_followed_up
+)
+
+# Pairwise test to find whihc groups the difference is in
+pairwise.wilcox.test(
+  outcomes_followed_up$confidence_change,
+  outcomes_followed_up$falls_change_category,
+  p.adjust.method = "holm"
+)
+```
+
+- Strong statistical evidence for a difference between confidence score in 'increase' and 'no change'
+
+```{r, fig.width =5, fig.height= 5}
+falls_change_versus_baseline_boxplot <- ggplot(
+  outcomes_followed_up,
+  aes(x = falls_change_category, y = falls_reported_last_6_months, fill = falls_change_category)
+) +
+  geom_boxplot(alpha = 0.5,
+               outlier.shape = NA,
+               na.rm = TRUE) +
+  geom_jitter(
+    aes(colour = falls_change_category),
+    width = 0.18,
+    alpha = 0.25,
+    size = 1.8,
+    na.rm = TRUE
+  ) +
+  scale_fill_manual(values = c(
+    "Decrease" = "forestgreen",
+    "No change" = "orange",
+    "Increase" = "darkred"
+  )) +
+  scale_colour_manual(values = c(
+    "Decrease" = "forestgreen",
+    "No change" = "orange",
+    "Increase" = "darkred"
+  )) +
+  scale_x_discrete(limits = c("Decrease", "No change", "Increase")) +
+  labs(title = "Baseline Falls by Change in Falls Category", x = "Change in Falls Following the Programme", y = "Number of Falls in Previous 6 Months") +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12)
+  )
+
+falls_change_versus_baseline_boxplot
+ggsave(here('plots/falls_change_versus_baseline_boxplot.jpeg'), falls_change_versus_baseline_boxplot, width = 5, height = 5)
+
+outcomes_followed_up %>%
+  group_by(falls_change_category) %>%
+  summarise(
+    median_baseline_falls = median(falls_reported_last_6_months, na.rm = TRUE),
+    mean_baseline_falls = mean(falls_reported_last_6_months, na.rm = TRUE),
+    n = sum(!is.na(falls_reported_last_6_months))
+  )  
+
+# Non-parametric test to see if there is a difference between the 3 groups
+kruskal.test(
+  falls_reported_last_6_months ~ falls_change_category,
+  data = outcomes_followed_up
+)
+
+# Pairwise test to find which groups the difference is in
+pairwise.wilcox.test(
+  outcomes_followed_up$falls_reported_last_6_months,
+  outcomes_followed_up$falls_change_category,
+  p.adjust.method = "holm"
+)
+```
+
+### Is there difference in demographics between those who had a positive and negative outcome?
+- Positive = decreased falls, negative = increased or same
+```{r}
+outcomes_followed_up <- outcomes_followed_up %>%
+  mutate(falls_outcome = case_when(falls_change_category %in% c('No change', 'Increase') ~ 0,
+                                   falls_change_category %in% c('Decrease') ~ 1))
+  
+# deprivation
+outcomes_followed_up %>%
+  group_by(falls_outcome) %>%
+  summarise(mean(deprivation_quintile))
+
+kruskal.test(falls_outcome ~ deprivation_quintile,
+             data = outcomes_followed_up)
+
+# age
+outcomes_followed_up %>%
+  group_by(falls_outcome) %>%
+  summarise(mean(age))
+
+cor.test(
+  outcomes_followed_up$age,
+  outcomes_followed_up$falls_outcome,
+  method = "spearman",
+  use = "complete.obs"
+)
+
+# referral source
+outcomes_followed_up_no_missing_referral_source <- outcomes_followed_up %>%
+  filter(!is.na(referral_source))
+
+outcomes_followed_up_no_missing_referral_source %>%
+  group_by(referral_source) %>%
+  summarise(mean(falls_outcome))
+
+kruskal.test(falls_outcome ~ referral_source  ,
+             data = outcomes_followed_up_no_missing_referral_source)
+
+
+# local authority
+outcomes_followed_up %>%
+  group_by(local_authority) %>%
+  summarise(mean(falls_outcome)) %>%
+  arrange(local_authority)
+
+kruskal.test(falls_outcome ~ local_authority,
+             data = outcomes_followed_up)
+
+# sex
+outcomes_followed_up %>%
+  group_by(sex) %>%
+  summarise(mean(falls_outcome))
+
+kruskal.test(falls_outcome ~ sex,
+             data = outcomes_followed_up)
+```
+```{r}
+
+```
+
