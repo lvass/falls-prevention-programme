@@ -320,8 +320,8 @@ p <- ggplot(
   outcomes_followed_up,
   aes(x = falls_reported_last_6_months, y = followup_falls_reported_last_6_months)
 ) +
- xlim(0, max_scale) +
- ylim(0,max_scale) +
+ xlim(0, 13) +
+ ylim(0,13) +
   geom_point(size = 3, alpha = 0.3) +
   labs(
     title = "Number of falls reported in past 6 months",
